@@ -23,7 +23,7 @@ From the Zernio API v2 docs and a test call on a real TikTok account (2026-12-18
 
 - Base URL `https://api.zernio.com/v2`, auth `Authorization: Bearer sk_…`. One API key per Zernio workspace.
 - `GET /v2/metrics/posts` returns per-post metrics: `views`, `likes`, `comments`, `shares`, `saves`, `averageWatchTime`, `totalWatchTime`, `completionRate`, `follows`, `profileViews`… Metrics a platform does not report are `null`. `reach` came back as `0` on TikTok and must not be relied on.
-- `include=post` adds `mediaType` (e.g. `carousel`). `include=samples` adds one reading per Zernio sync (`syncedAt`, `views`, `likes`, `comments`, `shares`, `saves`, `watchSeconds`, `completionRate`), but **only when the request is scoped by `postId` / `platformPostId`** (up to 100 comma-separated ids).
+- `include=post` adds `mediaType` (e.g. `carousel`). `include=samples` adds one reading per Zernio sync (`syncedAt`, `views`, `likes`, `comments`, `shares`, `saves`, `watchSeconds`, `completionRate`), but **only when the request is scoped by `postId` / `platformPostId`, 10 ids at most per request** (OpenAPI spec).
 - `changedSince` is a change feed: pass `now` to get a cursor, then each `nextCursor`. Changes are kept 7 days; a cursor older than 6 days is rejected (`400`, `details.reason = "cursor_expired"`). `nextCursor` is never null on this feed.
 - Zernio syncs an account in the background. Docs say about every 90 minutes; observed on TikTok: about every 4 hours. There is no endpoint to force a sync.
 - Webhook `analytics.synced` fires per account after each sync. **It carries no metrics**: account info, `syncedAt`, `postsUpdated`. Webhook `post.platform.published` fires when a post goes live on one platform.
@@ -32,7 +32,7 @@ From the Zernio API v2 docs and a test call on a real TikTok account (2026-12-18
 - TikTok saves, watch time, completion rate and follows only exist on TikTok for Business connections, and are filled 24–48 h after posting. Instagram views and likes are totals only.
 - Analytics needs a usage-based plan or the Analytics add-on; otherwise `402 analytics_addon_required`.
 
-To verify during implementation: the v2 payload of `analytics.synced` (docs show the v1 shape), whether `changedSince` rows map one-to-one to syncs, and Instagram behaviour on a real account.
+Checked in the OpenAPI spec during implementation: the v2 `analytics.synced` payload is `data.object = { id, accountId, syncedAt, postsUpdated }`; `changedSince` rows are one per post sync, with `syncedAt` and `metrics`, but without post id, url or media type (the service joins them from the metrics and posts lists). Still to verify: Instagram on a real account.
 
 ## 3. Architecture
 
@@ -56,7 +56,7 @@ Vercel Cron (daily) ──▶ GET /api/cron/reconcile  → stateless sync of eve
 On each `analytics.synced`:
 
 1. List the account's posts published in the last `LOOKBACK_DAYS` (`GET /v2/metrics/posts?accountId=…&fromDate=…&include=post`).
-2. Fetch their samples in batches of 100 post ids (`include=samples`).
+2. Fetch their samples in batches of 10 post ids (`include=samples`), and their tags and usernames from `GET /v2/posts`.
 3. Keep samples with `syncedAt` in the last 24 h (webhook) or all of them (daily reconcile).
 4. Map each sample to a `zernio_post_metrics` event and send.
 
@@ -71,11 +71,11 @@ Keys, per workspace:
 | Key | Value | TTL |
 |---|---|---|
 | `zp:{workspace}:cursor` | last `nextCursor` | 6 days |
-| `zp:{workspace}:lock` | lock holder id | 60 s |
+| `zp:{workspace}:lock` | lock holder id | 300 s (longer than a sync can run) |
 
 On each `analytics.synced`:
 
-1. Take the lock (`SET NX EX 60`). If it is held, return: the running sync will pick the data up.
+1. Take the lock (`SET NX EX 300`). If it is held, return: the running sync will pick the data up.
 2. Read the cursor. If missing or rejected as expired, run a stateless sync over the full lookback, then initialise the cursor with `changedSince=now`.
 3. Page through `changedSince` until the feed is drained, map rows to events.
 4. Send to PostHog. **Only after a successful send**, save the new cursor.
@@ -115,7 +115,7 @@ Properties:
 | `published_at` | ISO date |
 | `hours_since_published` | `syncedAt − publishedAt`, in hours, 1 decimal |
 | `views`, `likes`, `comments`, `shares`, `saves` | sample values, `null` kept as absent |
-| `watch_seconds`, `completion_rate` | sample values |
+| `avg_watch_seconds`, `completion_rate` | sample values (`watchSeconds` is the average watch time per view) |
 
 Metrics are **cumulative**. Queries must take the latest value per post (`argMax(views, timestamp)`), never `count()` or `sum()` over raw events.
 
@@ -127,7 +127,7 @@ From `post.platform.published`. Same `distinct_id` scheme, `timestamp` = `publis
 
 `uuid = UUIDv5(namespace, "{event}:{platform}:{platformPostId}:{timestamp ISO}")`, with a fixed namespace constant in the code.
 
-A replayed event has the same uuid, distinct id, event name and timestamp, so PostHog collapses it. This collapse is not immediate (it happens on storage merges): queries must stay correct with temporary duplicates, which `argMax` does. To verify against PostHog docs during implementation.
+A replayed event has the same uuid, distinct id, event name and timestamp, so PostHog collapses it (PostHog docs: same uuid, event, distinct id and UTC day of timestamp; the later copy wins). This collapse is not immediate (it happens on storage merges): queries must stay correct with temporary duplicates, which `argMax` does. Within one request, a repeated uuid is dropped or rejects the request, so the service dedupes each batch first.
 
 ## 5. Configuration
 
@@ -197,11 +197,9 @@ GROUP BY day, account
 ORDER BY day, account
 ```
 
-(Window inside an aggregate may need a subquery; to finalise during implementation.)
+(The README holds the final version, checked against PostHog.)
 
 ## 11. Open questions
 
-1. Confirm the v2 `analytics.synced` payload with `POST /v2/webhooks/{id}/tests`.
-2. Confirm that `changedSince` rows carry per-sync readings with their `syncedAt`.
-3. Test Instagram on a real account.
-4. Confirm PostHog's dedup rule for identical uuid, distinct id, event and timestamp.
+1. Send a real test delivery (`POST /v2/webhooks/{id}/tests`) once deployed.
+2. Test Instagram on a real account.
