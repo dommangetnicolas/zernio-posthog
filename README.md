@@ -26,7 +26,7 @@ Two modes:
 | Stateless (default) | no Upstash variables | On each webhook, re-reads the last 24 h of readings of the account's recent posts. No storage. |
 | Cursor | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` set | Reads only what changed since the last call (Zernio change feed). Fewer events, needs Upstash Redis (free tier is enough). |
 
-`GET /api/health` shows the active mode.
+`GET /api/health` shows the active mode. It is public, so it returns no secrets and no workspace slugs.
 
 ## Deploy
 
@@ -106,6 +106,9 @@ ORDER BY day, account
 - Zernio syncs an account every few hours (about 90 min per its docs, about 4 h observed on TikTok). Readings are only as frequent as those syncs.
 - TikTok saves, watch time and completion rate need a TikTok for Business connection in Zernio, and arrive 24–48 h after posting.
 - Zernio limits API calls to 60/min for workspaces with 1–2 accounts. The service waits on `429` and retries.
+- Webhooks are verified (signature, 5-minute timestamp window) and a replayed `webhook-id` is ignored for 15 minutes. Without Upstash, replays are only caught by the instance that saw the first delivery; syncs are idempotent anyway.
+- Treat each Zernio API key as full access to the workspace: mark `ZERNIO_WORKSPACES` as Sensitive in Vercel and keep it out of Preview deployments.
+- Use a random `CRON_SECRET` of at least 32 characters.
 - Add a PostHog alert on "no `zernio_post_metrics` for 12 h" to notice a broken webhook. Zernio disables a webhook after 3 days of failures.
 
 ## Development

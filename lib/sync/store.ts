@@ -38,7 +38,7 @@ export class UpstashStore implements KeyValueStore {
   }
 }
 
-/** In-memory store, for tests. */
+/** In-memory store: for tests, and per instance for webhook replay protection without Upstash. */
 export class MemoryStore implements KeyValueStore {
   readonly data = new Map<string, { value: string; expiresAt: number }>();
 
@@ -55,6 +55,7 @@ export class MemoryStore implements KeyValueStore {
   }
 
   async set(key: string, value: string, ttlSeconds: number): Promise<void> {
+    if (this.data.size >= 1000) this.prune();
     this.data.set(key, { value, expiresAt: this.now() + ttlSeconds * 1000 });
   }
 
@@ -66,5 +67,10 @@ export class MemoryStore implements KeyValueStore {
 
   async deleteIfEquals(key: string, value: string): Promise<void> {
     if ((await this.get(key)) === value) this.data.delete(key);
+  }
+
+  private prune(): void {
+    const now = this.now();
+    for (const [key, entry] of this.data) if (entry.expiresAt <= now) this.data.delete(key);
   }
 }

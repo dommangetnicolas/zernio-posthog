@@ -3,7 +3,7 @@ import { mediaTypeFromItems, publishedEvent } from "./events";
 import type { FetchLike, Sleep } from "./http";
 import { errorFields, log } from "./log";
 import { PostHogClient } from "./posthog/client";
-import { UpstashStore, type KeyValueStore } from "./sync/store";
+import { MemoryStore, UpstashStore, type KeyValueStore } from "./sync/store";
 import { syncCursor, syncStateless, type SyncContext, type SyncResult } from "./sync/sync";
 import { TRACKED_PLATFORMS } from "./sync/post-index";
 import { ZernioClient } from "./zernio/client";
@@ -19,14 +19,33 @@ export interface ServiceOptions {
 
 export type Mode = "stateless" | "cursor";
 
+/** How long a webhook-id is remembered: longer than the signature tolerance, so a replay is always caught. */
+export const WEBHOOK_ID_TTL_SECONDS = 15 * 60;
+
 export class Service {
   private readonly store: KeyValueStore | undefined;
+  /** Seen webhook ids. Upstash when configured (shared by all instances), else this instance's memory. */
+  private readonly seenWebhooks: KeyValueStore;
 
   constructor(
     private readonly config: Config,
     private readonly options: ServiceOptions = {},
   ) {
     this.store = options.store ?? (config.upstash ? new UpstashStore(config.upstash) : undefined);
+    this.seenWebhooks = this.store ?? new MemoryStore();
+  }
+
+  /**
+   * Records a webhook-id. Returns false if it was already seen, i.e. the request is a replay.
+   * If the store fails, the webhook is accepted: syncs are idempotent, a replay only costs API calls.
+   */
+  async claimWebhook(workspace: string, webhookId: string): Promise<boolean> {
+    try {
+      return await this.seenWebhooks.setIfAbsent(`zp:${workspace}:webhook:${webhookId}`, "1", WEBHOOK_ID_TTL_SECONDS);
+    } catch (err) {
+      log("warn", "Webhook replay check failed, accepting", { workspace, webhookId, ...errorFields(err) });
+      return true;
+    }
   }
 
   get mode(): Mode {

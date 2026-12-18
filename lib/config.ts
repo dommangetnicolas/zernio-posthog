@@ -66,6 +66,11 @@ function parseWorkspaces(raw: string | undefined): Record<string, WorkspaceConfi
   return workspaces;
 }
 
+/** Looks up a workspace by slug. Own keys only, so "__proto__" or "constructor" find nothing. */
+export function findWorkspace(config: Pick<Config, "workspaces">, slug: string): WorkspaceConfig | undefined {
+  return Object.hasOwn(config.workspaces, slug) ? config.workspaces[slug] : undefined;
+}
+
 function parseLookback(raw: string | undefined): number {
   if (!raw) return 7;
   const days = Number(raw);

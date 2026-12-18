@@ -140,7 +140,9 @@ A replayed event has the same uuid, distinct id, event name and timestamp, so Po
 | `CRON_SECRET` | yes | protects `/api/cron/reconcile` (Vercel sends it as a bearer token) |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | enable cursor mode |
 
-The workspace slug in the webhook URL selects the API key and secret. An unknown slug returns `404`.
+The workspace slug in the webhook URL selects the API key and secret. An unknown slug returns the same `401` as a bad signature, so slugs cannot be guessed. Lookups use own keys only (`__proto__`, `constructor` find nothing).
+
+A verified `webhook-id` is remembered for 15 minutes (longer than the 5-minute signature tolerance): a replay gets `200 {"duplicate": true}` and is not processed. Ids are kept in Upstash when configured, shared by all instances, else in the instance's memory (best effort). If the store fails, the webhook is accepted.
 
 ## 6. Routes
 
@@ -148,7 +150,7 @@ The workspace slug in the webhook URL selects the API key and secret. An unknown
 |---|---|---|---|
 | `/api/webhooks/zernio/[workspace]` | POST | webhook signature | receive Zernio events |
 | `/api/cron/reconcile` | GET | `CRON_SECRET` | daily stateless sync of all workspaces |
-| `/api/health` | GET | none | mode, configured workspace slugs, version |
+| `/api/health` | GET | none | mode, number of workspaces, version (no slugs, no secrets) |
 
 Unhandled webhook types get `200` and are ignored, so Zernio does not retry them.
 
