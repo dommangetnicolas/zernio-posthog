@@ -52,6 +52,7 @@ describe("metricsEvent", () => {
       timestamp: "2026-12-18T06:49:24.000Z",
       properties: {
         $process_person_profile: false,
+        $geoip_disable: true,
         zernio_workspace: "main",
         account_username: "my.brand",
         media_type: "carousel",

@@ -59,7 +59,7 @@ Requirements: Zernio analytics (included on usage-based plans, an add-on on lega
 
 ### `zernio_post_metrics`
 
-One per post per Zernio sync. `distinct_id` is `zernio_post:<platform>:<platformPostId>`; no person profile is created.
+One per post per Zernio sync. `distinct_id` is `zernio_post:<platform>:<platformPostId>`; no person profile is created, and no GeoIP properties are added (`$geoip_disable`).
 
 | Property | |
 |---|---|
