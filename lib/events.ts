@@ -75,6 +75,8 @@ function toIso(value: string): string {
 function postProperties(meta: PostMeta): Record<string, unknown> {
   return withoutNulls({
     $process_person_profile: false,
+    // Sent from Vercel: PostHog would otherwise tag each post with the server's location
+    $geoip_disable: true,
     zernio_workspace: meta.workspace,
     zernio_post_id: meta.zernioPostId,
     zernio_profile_id: meta.profileId,

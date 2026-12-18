@@ -105,6 +105,7 @@ Properties:
 | Property | Source |
 |---|---|
 | `$process_person_profile` | `false` (no person is created) |
+| `$geoip_disable` | `true` (the server's location says nothing about the post) |
 | `zernio_workspace` | workspace slug from config |
 | `zernio_post_id`, `zernio_profile_id`, `zernio_account_id` | Zernio ids |
 | `platform` | `tiktok`, `instagram` |
