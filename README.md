@@ -24,7 +24,7 @@ Two modes:
 | Mode | When | Behaviour |
 |---|---|---|
 | Stateless (default) | no Upstash variables | On each webhook, re-reads the last 24 h of readings of the account's recent posts. No storage. |
-| Cursor | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` set | Reads only what changed since the last call (Zernio change feed). Fewer events, needs Upstash Redis (free tier is enough). |
+| Cursor | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` and `KV_REST_API_TOKEN`) set | Reads only what changed since the last call (Zernio change feed). Fewer events, needs Upstash Redis (free tier is enough). |
 
 `GET /api/health` shows the active mode. It is public, so it returns no secrets and no workspace slugs.
 
@@ -40,7 +40,7 @@ Two modes:
    | `POSTHOG_HOST` | no | `https://us.i.posthog.com` (default) or `https://eu.i.posthog.com` |
    | `LOOKBACK_DAYS` | no | default `7` |
    | `CRON_SECRET` | yes | any long random string; protects the daily reconcile |
-   | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | enable cursor mode; added by the Upstash integration of the Vercel Marketplace |
+   | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | no | enable cursor mode. The Upstash integration of the Vercel Marketplace adds them as `KV_REST_API_URL` / `KV_REST_API_TOKEN`, which are read too |
 
 3. In each Zernio workspace, create a webhook (dashboard or `POST /v2/webhooks`):
    - URL: `https://<your-app>.vercel.app/api/webhooks/zernio/<slug>`

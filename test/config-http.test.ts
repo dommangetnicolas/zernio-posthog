@@ -21,6 +21,24 @@ describe("loadConfig", () => {
     ).toEqual({ url: "https://u", token: "t" });
   });
 
+  it("accepts the Vercel Marketplace KV_REST_API_* names, UPSTASH_* first", () => {
+    const base = { ZERNIO_WORKSPACES: workspaces, POSTHOG_API_KEY: "phc_x" };
+    expect(loadConfig({ ...base, KV_REST_API_URL: "https://kv", KV_REST_API_TOKEN: "k" }).upstash).toEqual({
+      url: "https://kv",
+      token: "k",
+    });
+    expect(loadConfig({ ...base, KV_REST_API_URL: "https://kv", KV_REST_API_READ_ONLY_TOKEN: "ro" }).upstash).toBeUndefined();
+    expect(
+      loadConfig({
+        ...base,
+        UPSTASH_REDIS_REST_URL: "https://u",
+        UPSTASH_REDIS_REST_TOKEN: "t",
+        KV_REST_API_URL: "https://kv",
+        KV_REST_API_TOKEN: "k",
+      }).upstash,
+    ).toEqual({ url: "https://u", token: "t" });
+  });
+
   it.each([
     [{ POSTHOG_API_KEY: "phc_x" }, /ZERNIO_WORKSPACES is not set/],
     [{ ZERNIO_WORKSPACES: "{", POSTHOG_API_KEY: "phc_x" }, /not valid JSON/],
