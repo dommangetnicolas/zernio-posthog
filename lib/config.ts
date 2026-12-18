@@ -19,6 +19,7 @@ export class ConfigError extends Error {
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  const { url: upstashUrl, token: upstashToken } = upstashCredentials(env);
   return {
     workspaces: parseWorkspaces(env.ZERNIO_WORKSPACES),
     posthog: {
@@ -28,8 +29,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     lookbackDays: parseLookback(env.LOOKBACK_DAYS),
     cronSecret: env.CRON_SECRET || undefined,
     upstash:
-      env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN
-        ? { url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN }
+      upstashUrl && upstashToken
+        ? { url: upstashUrl, token: upstashToken }
         : undefined,
   };
 }
@@ -69,6 +70,17 @@ function parseWorkspaces(raw: string | undefined): Record<string, WorkspaceConfi
 /** Looks up a workspace by slug. Own keys only, so "__proto__" or "constructor" find nothing. */
 export function findWorkspace(config: Pick<Config, "workspaces">, slug: string): WorkspaceConfig | undefined {
   return Object.hasOwn(config.workspaces, slug) ? config.workspaces[slug] : undefined;
+}
+
+/**
+ * Upstash credentials. The Vercel Marketplace integration names them KV_REST_API_URL / KV_REST_API_TOKEN;
+ * the UPSTASH_REDIS_REST_* names win when both are set. Never the read-only token: cursor mode writes.
+ */
+function upstashCredentials(env: Record<string, string | undefined>): { url?: string; token?: string } {
+  return {
+    url: env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL,
+    token: env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN,
+  };
 }
 
 function parseLookback(raw: string | undefined): number {
