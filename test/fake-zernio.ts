@@ -1,5 +1,5 @@
 import type { FetchLike } from "@/lib/http";
-import type { PostMetricChange, PostMetricSample } from "@/lib/zernio/types";
+import type { AccountMetricRow, PostMetricChange, PostMetricSample } from "@/lib/zernio/types";
 
 export interface FakePost {
   postId: string;
@@ -39,6 +39,9 @@ export function fakeFetch(options: {
   posts: FakePost[];
   changes?: Record<string, { rows: PostMetricChange[]; next: string; hasMore?: boolean } | "expired">;
   posthogStatus?: number;
+  /** Rows of /v2/metrics/accounts, filtered by fromDate, toDate and accountId. */
+  accountDays?: AccountMetricRow[];
+  accountDaysStatus?: number;
 }): { fetch: FetchLike; captured: Captured } {
   const captured: Captured = { posthogBatches: [], zernioCalls: [] };
 
@@ -93,6 +96,18 @@ export function fakeFetch(options: {
         options.posts
           .filter((p) => p.publishedAt.slice(0, 10) >= from && (!account || p.accountId === account))
           .map((p) => ({ ...row(p), post: { mediaType: p.mediaType ?? null } })),
+      );
+    }
+
+    if (url.pathname === "/v2/metrics/accounts") {
+      if (options.accountDaysStatus) return Response.json({ error: { code: "boom" } }, { status: options.accountDaysStatus });
+      const from = q.get("fromDate")!;
+      const to = q.get("toDate")!;
+      const account = q.get("accountId");
+      return page(
+        (options.accountDays ?? []).filter(
+          (r) => r.date >= from && r.date <= to && (!account || r.accountId === account),
+        ),
       );
     }
 

@@ -1,9 +1,10 @@
 import type { PostHogEvent } from "./posthog/client";
 import { uuidv5 } from "./posthog/uuid";
-import type { MediaItem, PostMetricChange, PostMetricSample } from "./zernio/types";
+import type { AccountMetricRow, MediaItem, PostMetricChange, PostMetricSample } from "./zernio/types";
 
 export const METRICS_EVENT = "zernio_post_metrics";
 export const PUBLISHED_EVENT = "zernio_post_published";
+export const ACCOUNT_DAILY_EVENT = "zernio_account_daily";
 
 /** What we know about a post, joined from the Zernio metrics and posts endpoints. */
 export interface PostMeta {
@@ -125,6 +126,42 @@ export function publishedEvent(meta: PostMeta & { publishedAt: string }): PostHo
     timestamp,
     uuid: uuidv5(`${PUBLISHED_EVENT}:${meta.platform}:${meta.platformPostId}`),
     properties: postProperties(meta),
+  };
+}
+
+const ACCOUNT_DAILY_VALUES = ["views", "likes", "comments", "shares", "saves", "postCount", "followers"] as const;
+
+/**
+ * What one account gained on one UTC day, over all its posts. Timestamped at the start of that day.
+ * Zernio revises recent days: the uuid includes the values, so a revised day is a new event and an
+ * unchanged one deduplicates. Read the latest `read_at` of each account and `date`.
+ */
+export function accountDailyEvent(workspace: string, row: AccountMetricRow, readAt: Date): PostHogEvent {
+  const m = row.metrics ?? {};
+  const values = ACCOUNT_DAILY_VALUES.map((name) => m[name] ?? "").join(":");
+  return {
+    event: ACCOUNT_DAILY_EVENT,
+    distinct_id: `zernio_account:${row.platform}:${row.accountId}`,
+    timestamp: `${row.date}T00:00:00.000Z`,
+    uuid: uuidv5(`${ACCOUNT_DAILY_EVENT}:${row.platform}:${row.accountId}:${row.date}:${values}`),
+    properties: withoutNulls({
+      $process_person_profile: false,
+      $geoip_disable: true,
+      zernio_workspace: workspace,
+      zernio_profile_id: row.profileId,
+      zernio_account_id: row.accountId,
+      platform: row.platform,
+      account_username: row.username,
+      date: row.date,
+      read_at: readAt.toISOString(),
+      views: m.views,
+      likes: m.likes,
+      comments: m.comments,
+      shares: m.shares,
+      saves: m.saves,
+      post_count: m.postCount,
+      followers: m.followers,
+    }),
   };
 }
 
