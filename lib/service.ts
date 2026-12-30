@@ -3,6 +3,7 @@ import { mediaTypeFromItems, publishedEvent } from "./events";
 import type { FetchLike, Sleep } from "./http";
 import { errorFields, log } from "./log";
 import { PostHogClient } from "./posthog/client";
+import { RECONCILE_ACCOUNT_DAYS, syncAccountDaily, WEBHOOK_ACCOUNT_DAYS } from "./sync/account-daily";
 import { MemoryStore, UpstashStore, type KeyValueStore } from "./sync/store";
 import { syncCursor, syncStateless, type SyncContext, type SyncResult } from "./sync/sync";
 import { TRACKED_PLATFORMS } from "./sync/post-index";
@@ -18,6 +19,11 @@ export interface ServiceOptions {
 }
 
 export type Mode = "stateless" | "cursor";
+
+/** Result of a reconcile for one workspace. accountDays counts the zernio_account_daily events sent. */
+export type ReconcileResult =
+  | (SyncResult & { accountDays: number | { error: string } })
+  | { error: string };
 
 /** How long a webhook-id is remembered: longer than the signature tolerance, so a replay is always caught. */
 export const WEBHOOK_ID_TTL_SECONDS = 15 * 60;
@@ -75,8 +81,10 @@ export class Service {
     try {
       if (event.type === "analytics.synced") {
         const sync = event.data.object as AccountSync;
-        const result = await this.onAnalyticsSynced(workspace, sync.accountId ?? sync.id);
+        const accountId = sync.accountId ?? sync.id;
+        const result = await this.onAnalyticsSynced(workspace, accountId);
         log("info", "Sync done", { ...fields, ...result, durationMs: Date.now() - started });
+        await this.onAccountDaily(workspace, accountId);
       } else if (event.type === "post.platform.published") {
         const sent = await this.onPostPublished(workspace, event as WebhookEvent<Post>);
         log("info", "Published post handled", { ...fields, events: sent, durationMs: Date.now() - started });
@@ -94,6 +102,19 @@ export class Service {
     if (this.store) return syncCursor(ctx, this.store);
     const now = this.options.now?.() ?? new Date();
     return syncStateless(ctx, { accountId, readingsSince: new Date(now.getTime() - 24 * 3_600_000) });
+  }
+
+  /**
+   * Sends today's and yesterday's account totals. A failure is logged, not thrown:
+   * the post sync already succeeded, and the daily reconcile sends these days again.
+   */
+  async onAccountDaily(workspace: WorkspaceConfig, accountId: string): Promise<void> {
+    try {
+      const events = await syncAccountDaily(this.context(workspace), WEBHOOK_ACCOUNT_DAYS, { accountId });
+      log("info", "Account daily sync done", { workspace: workspace.slug, events });
+    } catch (err) {
+      log("error", "Account daily sync failed", { workspace: workspace.slug, ...errorFields(err) });
+    }
   }
 
   async onPostPublished(workspace: WorkspaceConfig, event: WebhookEvent<Post>): Promise<number> {
@@ -128,13 +149,22 @@ export class Service {
     return events.length;
   }
 
-  /** Full stateless sync of every workspace, one after the other. Returns per-workspace results. */
-  async reconcile(): Promise<Record<string, SyncResult | { error: string }>> {
-    const results: Record<string, SyncResult | { error: string }> = {};
+  /**
+   * Full stateless sync of every workspace, one after the other, then the account totals of the
+   * last `accountDays` days (up to 92, for a backfill). Returns per-workspace results.
+   */
+  async reconcile(options: { accountDays?: number } = {}): Promise<Record<string, ReconcileResult>> {
+    const results: Record<string, ReconcileResult> = {};
     for (const workspace of Object.values(this.config.workspaces)) {
       const started = Date.now();
       try {
-        results[workspace.slug] = await syncStateless(this.context(workspace));
+        const ctx = this.context(workspace);
+        const posts = await syncStateless(ctx);
+        const accountDays = await syncAccountDaily(ctx, options.accountDays ?? RECONCILE_ACCOUNT_DAYS).catch((err) => {
+          log("error", "Account daily sync failed", { workspace: workspace.slug, ...errorFields(err) });
+          return { error: err instanceof Error ? err.message : String(err) };
+        });
+        results[workspace.slug] = { ...posts, accountDays };
         log("info", "Reconcile done", { workspace: workspace.slug, ...results[workspace.slug], durationMs: Date.now() - started });
       } catch (err) {
         results[workspace.slug] = { error: err instanceof Error ? err.message : String(err) };

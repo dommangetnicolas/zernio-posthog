@@ -1,10 +1,14 @@
 import { fetchWithRetry, type RetryOptions } from "../http";
-import type { Page, Post, PostMetricChange, PostMetricRow } from "./types";
+import type { AccountMetricRow, Page, Post, PostMetricChange, PostMetricRow } from "./types";
 
 export const ZERNIO_BASE_URL = "https://api.zernio.com/v2";
 
 /** include=samples accepts at most 10 post ids per request. */
 export const SAMPLES_BATCH_SIZE = 10;
+
+/** attribution=received accepts a window of at most 92 days. */
+export const ACCOUNT_DAILY_MAX_DAYS = 92;
+const ACCOUNT_DAILY_METRICS = "views,likes,comments,shares,saves,postCount,followers";
 
 export class ZernioApiError extends Error {
   override name = "ZernioApiError";
@@ -99,6 +103,19 @@ export class ZernioClient {
       rows.push(...page.data);
     }
     return rows;
+  }
+
+  /**
+   * One row per account and UTC day, fromDate to toDate inclusive (YYYY-MM-DD).
+   * Each interaction is counted on the day it arrived, whatever the age of the post.
+   */
+  listAccountDaily(params: { fromDate: string; toDate: string; accountId?: string }): AsyncGenerator<AccountMetricRow> {
+    return this.paginate<AccountMetricRow>("/metrics/accounts", {
+      ...params,
+      granularity: "day",
+      attribution: "received",
+      metrics: ACCOUNT_DAILY_METRICS,
+    });
   }
 
   /** Published posts scheduled from fromDate (ISO date-time), with tags and per-platform legs. */

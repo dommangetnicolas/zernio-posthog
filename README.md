@@ -17,6 +17,7 @@ Vercel Cron (daily) ─────────────▶ /api/cron/reconci
 - Every reading Zernio stores becomes one `zernio_post_metrics` event, timestamped at the reading.
 - Each event has a deterministic uuid, so sending a reading twice never creates a lasting duplicate.
 - Posts are tracked for `LOOKBACK_DAYS` (7 by default) after publishing.
+- Each account also gets one `zernio_account_daily` event per day: what all its posts gained that day, whatever their age. It is the series behind "Engagement over time" in the Zernio dashboard.
 - Several Zernio workspaces can share one deployment.
 
 Two modes:
@@ -53,6 +54,12 @@ Two modes:
    curl -H "Authorization: Bearer $CRON_SECRET" https://<your-app>.vercel.app/api/cron/reconcile
    ```
 
+6. Optionally backfill the account totals (up to 92 days; the daily run only re-sends the last 7):
+
+   ```bash
+   curl -H "Authorization: Bearer $CRON_SECRET" "https://<your-app>.vercel.app/api/cron/reconcile?accountDays=92"
+   ```
+
 Requirements: Zernio analytics (included on usage-based plans, an add-on on legacy plans). Vercel Hobby is for non-commercial use; use Pro for a commercial project.
 
 ## Events
@@ -76,9 +83,38 @@ Metrics are cumulative: take the latest value per post (`argMax(views, timestamp
 
 One per post and platform when it goes live, with the same post properties.
 
+### `zernio_account_daily`
+
+One per account and UTC day, timestamped at the start of that day: what the account gained that day over all its posts, including posts older than `LOOKBACK_DAYS`. Read from `GET /v2/metrics/accounts` with `attribution=received`. `distinct_id` is `zernio_account:<platform>:<accountId>`.
+
+| Property | |
+|---|---|
+| `zernio_workspace`, `zernio_account_id`, `zernio_profile_id` | Zernio ids |
+| `platform`, `account_username` | the account on its platform |
+| `date` | the UTC day, `YYYY-MM-DD` |
+| `views`, `likes`, `comments`, `shares`, `saves` | gained **that day** |
+| `post_count` | posts published that day |
+| `followers` | followers on that day |
+| `read_at` | when the service read the day from Zernio |
+
+Sent after each analytics sync (today and yesterday) and by the daily reconcile (last 7 days). Zernio revises recent days, so a day can arrive several times with different values: take the latest per account and day (`argMax(views, read_at)`), then `sum()` over days.
+
+```sql
+SELECT day, account, views
+FROM (
+  SELECT properties.date AS day,
+         properties.account_username AS account,
+         argMax(toInt(properties.views), properties.read_at) AS views
+  FROM events
+  WHERE event = 'zernio_account_daily' AND timestamp >= now() - INTERVAL 30 DAY
+  GROUP BY day, account
+)
+ORDER BY day, account
+```
+
 ## Example query
 
-Views gained per day and account:
+Views gained per day and account, rebuilt from post readings (only posts still inside `LOOKBACK_DAYS`; prefer `zernio_account_daily` for account totals):
 
 ```sql
 SELECT day, account, sum(gained) AS views_gained

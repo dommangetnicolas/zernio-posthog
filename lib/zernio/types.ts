@@ -96,3 +96,13 @@ export interface AccountSync {
   syncedAt?: string;
   postsUpdated?: number;
 }
+
+/** A row of GET /v2/metrics/accounts with granularity=day: one account on one UTC day. */
+export interface AccountMetricRow {
+  date: string;
+  accountId: string;
+  profileId: string | null;
+  platform: string;
+  username: string | null;
+  metrics: Record<string, number | null>;
+}
